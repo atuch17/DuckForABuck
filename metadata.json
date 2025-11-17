@@ -1,0 +1,5 @@
+{
+  "name": "DuckForABuck",
+  "description": "A gamified donation platform where each contribution adds a new rubber duck to a virtual pool. The more donations, the more ducks, creating an adorable and fun visual representation of collective giving.",
+  "requestFramePermissions": []
+}
