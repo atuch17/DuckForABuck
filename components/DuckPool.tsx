@@ -1,75 +1,111 @@
 import React from 'react';
 import type { DuckData } from '../types';
+import { formatEuros, levelForVariant } from '../levels';
 import { DuckIcon } from './DuckIcon';
 
 interface DuckPoolProps {
   ducks: DuckData[];
+  /** Pato recién añadido: muestra salpicadura y ondas extra */
+  splashDuckId: number | null;
 }
 
-// Keyframes are defined here, but the full animation property will be set inline on each duck
-// to allow for varied durations and delays.
-const PoolAnimations: React.FC = () => (
-    <style>{`
-        @keyframes pop-in {
-            0% { transform: scale(0) rotate(-180deg); opacity: 0; }
-            100% { transform: scale(1) rotate(0deg); opacity: 1; }
-        }
+const BUBBLES = [
+  { left: '18%', size: 8, delay: '0s', duration: '7s' },
+  { left: '32%', size: 5, delay: '2.2s', duration: '9s' },
+  { left: '55%', size: 10, delay: '1.1s', duration: '8s' },
+  { left: '70%', size: 6, delay: '3.4s', duration: '10s' },
+  { left: '82%', size: 7, delay: '0.6s', duration: '7.5s' },
+  { left: '44%', size: 4, delay: '4.5s', duration: '11s' },
+];
 
-        @keyframes drift {
-            0% { transform: translate(0px, 0px) rotate(-2deg); }
-            25% { transform: translate(4px, -6px) rotate(3deg); }
-            50% { transform: translate(-5px, 5px) rotate(-1deg); }
-            75% { transform: translate(6px, 3px) rotate(2deg); }
-            100% { transform: translate(0px, 0px) rotate(-2deg); }
-        }
-    `}</style>
-);
+const DROPLETS = [-46, -28, -10, 10, 28, 46];
 
+export const DuckPool: React.FC<DuckPoolProps> = ({ ducks, splashDuckId }) => {
+  const splashDuck = ducks.find((duck) => duck.id === splashDuckId) ?? null;
 
-export const DuckPool: React.FC<DuckPoolProps> = ({ ducks }) => {
   return (
-    <>
-      <PoolAnimations />
-      <div className="relative w-full max-w-lg aspect-square flex items-center justify-center">
-        {/* Pool Structure */}
-        <div className="absolute w-full h-full rounded-full bg-cyan-600 shadow-2xl"></div>
-        <div className="absolute w-[95%] h-[95%] rounded-full bg-white shadow-inner"></div>
-        <div className="absolute w-[90%] h-[90%] rounded-full bg-cyan-500 shadow-lg"></div>
+    <div className="pool-wrap" aria-label={`Piscina con ${ducks.length} patos`}>
+      <div className="pool-rim" aria-hidden="true" />
+      <div className="pool-water">
+        <div className="pool-waves" aria-hidden="true" />
+        <div className="pool-shine" aria-hidden="true" />
+        {BUBBLES.map((bubble, index) => (
+          <span
+            key={index}
+            className="bubble"
+            aria-hidden="true"
+            style={{
+              left: bubble.left,
+              width: bubble.size,
+              height: bubble.size,
+              animationDelay: bubble.delay,
+              animationDuration: bubble.duration,
+            }}
+          />
+        ))}
 
-        {/* Water */}
-        <div className="relative w-[85%] h-[85%] rounded-full bg-cyan-400 overflow-hidden shadow-inner">
-            {/* Ducks container */}
-            <div className="absolute inset-0">
-                {ducks.map((duck) => (
-                <div
-                    key={duck.id}
-                    className="absolute group"
-                    style={{
-                        left: `${duck.x}%`,
-                        top: `${duck.y}%`,
-                        width: '10%',
-                        height: '10%',
-                        transform: `translate(-50%, -50%)`,
-                        zIndex: 1,
-                    }}
-                >
-                    <div style={{
-                      transform: `rotate(${duck.rotation}deg) scale(${duck.scale})`,
-                      animation: `pop-in 0.5s cubic-bezier(0.68, -0.55, 0.27, 1.55) ${duck.animationDelay} forwards, drift ${duck.animationDuration} ease-in-out ${parseFloat(duck.animationDelay.replace('s','')) + 0.5}s infinite`,
-                      willChange: 'transform, opacity'
-                    }}>
-                      <DuckIcon />
-                    </div>
-                    {duck.donorName && duck.donorName !== 'Anónimo' && (
-                        <div className="absolute bottom-full mb-2 w-max px-3 py-1.5 bg-gray-800/80 text-white text-xs font-semibold rounded-md opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none -translate-x-1/2 left-1/2 z-30">
-                            {duck.donorName}
-                        </div>
-                    )}
-                </div>
-                ))}
+        {splashDuck && (
+          <div
+            key={`splash-${splashDuck.id}`}
+            className="splash"
+            aria-hidden="true"
+            style={{ left: `${splashDuck.x}%`, top: `${splashDuck.y}%` }}
+          >
+            <span className="splash-ring" />
+            <span className="splash-ring splash-ring--late" />
+            {DROPLETS.map((angle) => (
+              <span
+                key={angle}
+                className="droplet"
+                style={{ ['--angle' as string]: `${angle}deg` }}
+              />
+            ))}
+          </div>
+        )}
+
+        {ducks.length === 0 && (
+          <p className="pool-empty">
+            La piscina está vacía y tristísima.
+            <br />
+            <strong>Añade el primer pato 🦆</strong>
+          </p>
+        )}
+
+        {ducks.map((duck) => {
+          const level = levelForVariant(duck.variant);
+          return (
+            <div
+              key={duck.id}
+              className="duck"
+              style={{
+                left: `${duck.x}%`,
+                top: `${duck.y}%`,
+                zIndex: Math.round(duck.y) + 2,
+              }}
+              title={`${duck.donorName} · ${level.name} · ${formatEuros(duck.amount)}`}
+            >
+              <div
+                className="duck-inner"
+                style={{
+                  ['--duck-rotation' as string]: `${duck.rotation}deg`,
+                  ['--duck-scale' as string]: duck.scale,
+                  animationDelay: `${duck.animationDelay}, ${duck.animationDelay}`,
+                  animationDuration: `0.55s, ${duck.animationDuration}`,
+                }}
+              >
+                <DuckIcon variant={duck.variant} />
+              </div>
+              <span className="duck-ripple" aria-hidden="true" />
+              <span className="duck-tooltip" role="tooltip">
+                {level.emoji} {duck.donorName}
+                <small>
+                  {level.name} · {formatEuros(duck.amount)}
+                </small>
+              </span>
             </div>
-        </div>
+          );
+        })}
       </div>
-    </>
+    </div>
   );
 };

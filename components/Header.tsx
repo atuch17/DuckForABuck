@@ -1,29 +1,30 @@
 import React from 'react';
+import { formatEuros } from '../levels';
 
 interface HeaderProps {
-    totalAmountRaised: number;
-    duckCount: number;
+  totalAmountRaised: number;
+  duckCount: number;
+  donorCount: number;
 }
 
-export const Header: React.FC<HeaderProps> = ({ totalAmountRaised, duckCount }) => {
-  return (
-    <header className="text-center z-10 mb-8">
-      <h1 className="text-4xl md:text-5xl font-bold text-cyan-800" style={{ textShadow: '2px 2px 4px rgba(0,0,0,0.1)' }}>
-        Duck Pool
-      </h1>
-      <p className="text-slate-600 mt-2 max-w-md">
-        ¡Cada donación añade un pato a la piscina! Ayúdanos a llenar la piscina y crear un adorable caos.
-      </p>
-      <div className="mt-4 flex flex-wrap justify-center items-center gap-4">
-        <div className="text-xl font-bold text-yellow-500 bg-white/70 backdrop-blur-sm px-4 py-2 rounded-full shadow-md inline-flex items-center gap-2">
-          <span role="img" aria-label="Money bag">💰</span>
-          <span>${totalAmountRaised} Recaudados</span>
-        </div>
-        <div className="text-xl font-bold text-cyan-800 bg-white/70 backdrop-blur-sm px-4 py-2 rounded-full shadow-md inline-flex items-center gap-2">
-          <span role="img" aria-label="Duck">🦆</span>
-          <span>{duckCount} {duckCount === 1 ? 'Pato' : 'Patos'}</span>
-        </div>
-      </div>
-    </header>
-  );
-};
+export const Header: React.FC<HeaderProps> = ({ totalAmountRaised, duckCount, donorCount }) => (
+  <header className="hero">
+    <p className="demo-badge">🎭 Demo sin pagos reales</p>
+    <h1>
+      Duck<span className="hero-accent">ForA</span>Buck <span aria-hidden="true">🦆</span>
+    </h1>
+    <p className="hero-subtitle">
+      Cada donación añade un pato a la piscina. Cuanto más donas, más grande, raro y
+      orgulloso es tu pato. Llena el estanque y crea un adorable caos plumífero.
+    </p>
+    <div className="stat-row" aria-label="Resumen de la piscina">
+      <span className="stat stat--money">💰 {formatEuros(totalAmountRaised)} de mentira</span>
+      <span className="stat">
+        🦆 {duckCount} {duckCount === 1 ? 'pato' : 'patos'}
+      </span>
+      <span className="stat">
+        🙋 {donorCount} {donorCount === 1 ? 'donante' : 'donantes'}
+      </span>
+    </div>
+  </header>
+);

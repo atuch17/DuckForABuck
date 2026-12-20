@@ -1,182 +1,380 @@
-import React, { useState, useCallback } from 'react';
-import { DuckPool } from './components/DuckPool';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DonationButton } from './components/DonationButton';
+import { DonationFeed } from './components/DonationFeed';
+import { DonationModal } from './components/DonationModal';
+import { DuckIcon } from './components/DuckIcon';
+import { DuckPool } from './components/DuckPool';
 import { Header } from './components/Header';
 import { Leaderboard } from './components/Leaderboard';
-import { DonationModal } from './components/DonationModal';
-import type { DuckData } from './types';
+import { MilestoneCard } from './components/MilestoneCard';
+import { DUCK_LEVELS, formatEuros, levelForAmount } from './levels';
+import type { Donation, DonorSummary, DuckData } from './types';
 
-const playSplashSound = () => {
-    try {
-        const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-        if (!audioContext) return;
+const STORAGE_KEY = 'duckforabuck:v1';
+const SHARE_URL = 'https://atuch17.github.io/DuckForABuck/';
 
-        const duration = 0.5;
-        const now = audioContext.currentTime;
+interface StoredState {
+  ducks: DuckData[];
+  donations: Donation[];
+  soundOn: boolean;
+  nextId: number;
+}
 
-        const bufferSize = audioContext.sampleRate * duration;
-        const buffer = audioContext.createBuffer(1, bufferSize, audioContext.sampleRate);
-        const output = buffer.getChannelData(0);
-        for (let i = 0; i < bufferSize; i++) {
-            output[i] = Math.random() * 2 - 1;
-        }
-
-        const noiseSource = audioContext.createBufferSource();
-        noiseSource.buffer = buffer;
-
-        const filter = audioContext.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(2000, now);
-        filter.frequency.exponentialRampToValueAtTime(100, now + duration * 0.75);
-        filter.Q.setValueAtTime(5, now);
-
-        const gainNode = audioContext.createGain();
-        gainNode.gain.setValueAtTime(0, now);
-        gainNode.gain.linearRampToValueAtTime(0.5, now + 0.05);
-        gainNode.gain.exponentialRampToValueAtTime(0.001, now + duration);
-
-        noiseSource.connect(filter);
-        filter.connect(gainNode);
-        gainNode.connect(audioContext.destination);
-
-        noiseSource.start(now);
-        noiseSource.onended = () => {
-            noiseSource.disconnect();
-            filter.disconnect();
-            gainNode.disconnect();
-            if (audioContext.state !== 'closed') {
-                audioContext.close();
-            }
-        };
-    } catch (error) {
-        console.error("Could not play splash sound:", error);
-    }
+/** Posición aleatoria dentro del círculo de la piscina (con margen). */
+const randomPoolPosition = (): { x: number; y: number } => {
+  const radius = 40;
+  let x = 50;
+  let y = 50;
+  do {
+    x = 50 + (Math.random() * 2 - 1) * radius;
+    y = 50 + (Math.random() * 2 - 1) * radius;
+  } while (Math.hypot(x - 50, y - 50) > radius);
+  return { x, y };
 };
 
+const scaleForAmount = (amount: number): number =>
+  Math.min(2.6, 0.75 + Math.log10(amount + 1) * 0.85);
+
+const makeDuck = (id: number, name: string, amount: number, at: number): DuckData => {
+  const { x, y } = randomPoolPosition();
+  return {
+    id,
+    x,
+    y,
+    rotation: Math.round(Math.random() * 40 - 20),
+    scale: scaleForAmount(amount),
+    animationDelay: `${(Math.random() * 2).toFixed(2)}s`,
+    animationDuration: `${(6 + Math.random() * 6).toFixed(1)}s`,
+    donorName: name,
+    amount,
+    variant: levelForAmount(amount).variant,
+    createdAt: at,
+  };
+};
+
+/** Estado inicial de la demo: unos patos de ejemplo para que la piscina no dé pena. */
+const seedState = (): StoredState => {
+  const now = Date.now();
+  const examples: Array<[string, number, number]> = [
+    ['La vecina del 3º', 5, 1000 * 60 * 60 * 26],
+    ['Capitán Cuac', 10, 1000 * 60 * 60 * 5],
+    ['Pato Anónimo', 1, 1000 * 60 * 60 * 3],
+    ['Marina', 3, 1000 * 60 * 47],
+    ['El primo de Cuenca', 20, 1000 * 60 * 12],
+  ];
+  const ducks: DuckData[] = [];
+  const donations: Donation[] = [];
+  examples.forEach(([name, amount, ago], index) => {
+    const at = now - ago;
+    const level = levelForAmount(amount);
+    ducks.push(makeDuck(index + 1, name, amount, at));
+    donations.push({
+      id: index + 1,
+      name,
+      amount,
+      variant: level.variant,
+      levelName: level.name,
+      at,
+    });
+  });
+  donations.sort((a, b) => b.at - a.at);
+  return { ducks, donations, soundOn: true, nextId: examples.length + 1 };
+};
+
+const loadState = (): StoredState => {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return seedState();
+    const parsed = JSON.parse(raw) as Partial<StoredState>;
+    if (!Array.isArray(parsed.ducks) || !Array.isArray(parsed.donations)) return seedState();
+    return {
+      ducks: parsed.ducks,
+      donations: parsed.donations,
+      soundOn: parsed.soundOn !== false,
+      nextId: typeof parsed.nextId === 'number' ? parsed.nextId : parsed.ducks.length + 1,
+    };
+  } catch {
+    return seedState();
+  }
+};
+
+/** Chapuzón + cuac sintetizados con WebAudio, sin archivos de sonido. */
+const playSplashSound = () => {
+  try {
+    const AudioCtor =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtor) return;
+    const context = new AudioCtor();
+    const now = context.currentTime;
+    const duration = 0.55;
+
+    const buffer = context.createBuffer(1, context.sampleRate * duration, context.sampleRate);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < channel.length; i += 1) {
+      channel[i] = (Math.random() * 2 - 1) * (1 - i / channel.length);
+    }
+    const noise = context.createBufferSource();
+    noise.buffer = buffer;
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2200, now);
+    filter.frequency.exponentialRampToValueAtTime(140, now + duration * 0.8);
+    const noiseGain = context.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.45, now + 0.05);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    noise.connect(filter).connect(noiseGain).connect(context.destination);
+    noise.start(now);
+
+    // Cuac: dos tonos cortos descendentes con un toque de sierra.
+    [0.08, 0.24].forEach((offset) => {
+      const osc = context.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(520, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(240, now + offset + 0.11);
+      const quackFilter = context.createBiquadFilter();
+      quackFilter.type = 'bandpass';
+      quackFilter.frequency.value = 900;
+      quackFilter.Q.value = 2.5;
+      const quackGain = context.createGain();
+      quackGain.gain.setValueAtTime(0.0001, now + offset);
+      quackGain.gain.exponentialRampToValueAtTime(0.16, now + offset + 0.02);
+      quackGain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.13);
+      osc.connect(quackFilter).connect(quackGain).connect(context.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.15);
+    });
+
+    window.setTimeout(() => {
+      void context.close().catch(() => undefined);
+    }, 900);
+  } catch {
+    // Sin sonido no pasa nada: el pato cae igual.
+  }
+};
 
 const App: React.FC = () => {
-  const [ducks, setDucks] = useState<DuckData[]>([]);
-  const [isDonating, setIsDonating] = useState<boolean>(false);
-  const [totalAmountRaised, setTotalAmountRaised] = useState<number>(0);
-  const [keyCounter, setKeyCounter] = useState<number>(0);
+  const [state, setState] = useState<StoredState>(loadState);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isLaunching, setIsLaunching] = useState(false);
+  const [donorName, setDonorName] = useState('');
+  const [amount, setAmount] = useState(5);
+  const [splashDuckId, setSplashDuckId] = useState<number | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | null>(null);
+  const launchTimer = useRef<number | null>(null);
 
-  const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
-  const [currentDonorName, setCurrentDonorName] = useState<string>('');
-  const [donationAmount, setDonationAmount] = useState<number>(1);
-  const [donors, setDonors] = useState<{ [key: string]: number }>({});
-  const [latestDonor, setLatestDonor] = useState<{ name: string; amount: number } | null>(null);
+  const { ducks, donations, soundOn } = state;
+  const total = useMemo(
+    () => donations.reduce((sum, donation) => sum + donation.amount, 0),
+    [donations],
+  );
 
-  const handleDonateClick = useCallback(() => {
-    setIsModalOpen(true);
-  }, []);
-  
-  const handleConfirmDonation = useCallback((amount: number) => {
-    setIsModalOpen(false);
-    setIsDonating(true);
-    // Simulate a donation processing delay
-    setTimeout(() => {
-      const nameToAdd = currentDonorName.trim() === '' ? 'Anónimo' : currentDonorName.trim();
-      const finalAmount = amount > 0 ? amount : 1;
-
-      // 1. Calculate the next state for donors to find the top one
-      const nextDonors = {
-          ...donors,
-          [nameToAdd]: (donors[nameToAdd] || 0) + finalAmount
-      };
-
-      // 2. Find the top donor from the next state
-      let maxAmount = -1;
-      let topDonorName: string | null = null;
-      for (const [name, totalAmount] of Object.entries(nextDonors)) {
-          if (totalAmount > maxAmount) {
-              maxAmount = totalAmount;
-              topDonorName = name;
-          }
+  const donors = useMemo<DonorSummary[]>(() => {
+    const byName = new Map<string, DonorSummary>();
+    for (const donation of donations) {
+      const existing = byName.get(donation.name);
+      if (!existing) {
+        byName.set(donation.name, {
+          name: donation.name,
+          total: donation.amount,
+          ducks: 1,
+          bestVariant: donation.variant,
+        });
+      } else {
+        existing.total += donation.amount;
+        existing.ducks += 1;
       }
-      
-      // 3. Create new duck data
-      let x, y;
-      const poolRadius = 45; // 50% radius with 5% margin
-      do {
-        x = Math.random() * 100;
-        y = Math.random() * 100;
-      } while (Math.sqrt(Math.pow(x - 50, 2) + Math.pow(y - 50, 2)) > poolRadius);
+    }
+    // Mejor variante = la de su donación individual más grande.
+    for (const summary of byName.values()) {
+      const best = donations
+        .filter((donation) => donation.name === summary.name)
+        .reduce((max, donation) => Math.max(max, donation.amount), 0);
+      summary.bestVariant = levelForAmount(best).variant;
+    }
+    return [...byName.values()].sort((a, b) => b.total - a.total || b.ducks - a.ducks);
+  }, [donations]);
 
-      const newDuck: DuckData = {
-          id: keyCounter,
-          x,
-          y,
-          rotation: Math.random() * 360,
-          scale: 0, // Placeholder, will be calculated in the next step
-          animationDelay: `0s`,
-          animationDuration: `${10 + Math.min(15, finalAmount * 0.5) + Math.random() * 10}s`, // Bigger ducks are more graceful
-          donorName: nameToAdd,
-          amount: finalAmount,
-      };
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Modo privado o almacenamiento lleno: la demo sigue en memoria.
+    }
+  }, [state]);
 
-      // 4. Add the new duck and resize ALL ducks based on the top donor status
-      const allDucks = [...ducks, newDuck];
-      const updatedDucks = allDucks.map(duck => {
-        // Base size is determined by the individual donation amount
-        const normalScale = Math.min(3, 0.8 + duck.amount * 0.1);
-        
-        // Check if this duck belongs to the current top donor
-        const isTopDonor = duck.donorName === topDonorName;
+  useEffect(
+    () => () => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+      if (launchTimer.current) window.clearTimeout(launchTimer.current);
+    },
+    [],
+  );
 
-        // If it's the top donor, double the duck's size!
-        const targetScale = isTopDonor ? normalScale * 2 : normalScale;
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3600);
+  }, []);
 
-        // Apply the new scale, with a maximum cap to keep things tidy
-        return { ...duck, scale: Math.min(6, targetScale) };
-      });
-      
-      playSplashSound();
+  const handleConfirmDonation = useCallback(
+    (confirmedAmount: number) => {
+      const finalAmount = Math.min(500, Math.max(1, Math.round(confirmedAmount) || 1));
+      const name = donorName.trim() === '' ? 'Pato Anónimo' : donorName.trim();
+      const level = levelForAmount(finalAmount);
+      setIsModalOpen(false);
+      setIsLaunching(true);
 
-      // 5. Set all new states
-      setDucks(updatedDucks);
-      setTotalAmountRaised((prev) => prev + finalAmount);
-      setKeyCounter((prev) => prev + 1);
-      setDonors(nextDonors);
-      
-      // Track the latest donor for the leaderboard
-      setLatestDonor({ name: nameToAdd, amount: finalAmount });
+      launchTimer.current = window.setTimeout(() => {
+        const at = Date.now();
+        setState((previous) => {
+          const duck = makeDuck(previous.nextId, name, finalAmount, at);
+          setSplashDuckId(duck.id);
+          return {
+            ...previous,
+            ducks: [...previous.ducks, duck],
+            donations: [
+              {
+                id: previous.nextId,
+                name,
+                amount: finalAmount,
+                variant: level.variant,
+                levelName: level.name,
+                at,
+              },
+              ...previous.donations,
+            ],
+            nextId: previous.nextId + 1,
+          };
+        });
+        if (soundOn) playSplashSound();
+        setIsLaunching(false);
+        setDonorName('');
+        setAmount(5);
+        showToast(
+          `${level.emoji} ¡${name} ha lanzado un ${level.name.toLowerCase()} de ${formatEuros(finalAmount)}!`,
+        );
+        window.setTimeout(() => setSplashDuckId(null), 1800);
+      }, 650);
+    },
+    [donorName, showToast, soundOn],
+  );
 
-      setIsDonating(false);
-      setCurrentDonorName(''); // Reset for next time
-      setDonationAmount(1); // Reset amount for next time
-    }, 700);
-  }, [ducks, donors, currentDonorName, keyCounter]);
+  const handleShare = useCallback(async () => {
+    const text = `🦆 Ya hay ${ducks.length} patos y ${formatEuros(total)} de mentira en la piscina de DuckForABuck. ¿Añades el tuyo?`;
+    const shareData = { title: 'DuckForABuck 🦆', text, url: SHARE_URL };
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+        return;
+      }
+      throw new Error('Web Share no disponible');
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      try {
+        await navigator.clipboard.writeText(`${text} ${SHARE_URL}`);
+        showToast('🔗 Enlace copiado. ¡A repartir patos!');
+      } catch {
+        showToast(`Copia este enlace: ${SHARE_URL}`);
+      }
+    }
+  }, [ducks.length, showToast, total]);
 
-  const handleCloseModal = () => {
-    setIsModalOpen(false);
-    setDonationAmount(1); // Also reset amount on close
-  }
+  const handleReset = useCallback(() => {
+    const confirmed = window.confirm(
+      '¿Reiniciar la demo? Se vaciará tu piscina y volverán los patos de ejemplo.',
+    );
+    if (!confirmed) return;
+    setState((previous) => ({ ...seedState(), soundOn: previous.soundOn }));
+    setSplashDuckId(null);
+    showToast('🧹 Piscina reiniciada. Patos de ejemplo de vuelta al agua.');
+  }, [showToast]);
 
   return (
-    <div className="bg-slate-100 min-h-screen w-full flex flex-col items-center justify-start p-4 lg:p-8 font-sans overflow-y-auto">
-        <div className="w-full max-w-7xl mx-auto h-full flex flex-col lg:flex-row items-center lg:items-start justify-center gap-8">
-            {/* Main content: Header + Pool + Button */}
-            <div className="flex flex-col items-center w-full max-w-2xl">
-                <Header totalAmountRaised={totalAmountRaised} duckCount={ducks.length} />
-                <DuckPool ducks={ducks} />
-                <div className="w-full mt-8 flex justify-center">
-                    <DonationButton onClick={handleDonateClick} isLoading={isDonating} />
-                </div>
-            </div>
+    <div className="page">
+      <Header totalAmountRaised={total} duckCount={ducks.length} donorCount={donors.length} />
 
-            {/* Leaderboard */}
-            <Leaderboard donors={donors} latestDonor={latestDonor} />
+      <main className="layout">
+        <section className="pool-column" aria-label="Piscina de patos">
+          <DuckPool ducks={ducks} splashDuckId={splashDuckId} />
+          <DonationButton onClick={() => setIsModalOpen(true)} isLoading={isLaunching} />
+          <div className="toolbar">
+            <button type="button" className="button button--soft" onClick={handleShare}>
+              📤 Compartir
+            </button>
+            <button
+              type="button"
+              className="button button--soft"
+              onClick={() =>
+                setState((previous) => ({ ...previous, soundOn: !previous.soundOn }))
+              }
+              aria-pressed={soundOn}
+            >
+              {soundOn ? '🔊 Sonido sí' : '🔇 Sonido no'}
+            </button>
+            <button type="button" className="button button--soft" onClick={handleReset}>
+              🔄 Reiniciar demo
+            </button>
+          </div>
+          <p className="demo-note">
+            🎭 <strong>Demo sin pagos reales:</strong> no se cobra dinero ni se guarda nada fuera
+            de tu navegador. Tu piscina se guarda en este dispositivo (localStorage).
+          </p>
+        </section>
+
+        <div className="side-column">
+          <MilestoneCard total={total} />
+          <Leaderboard donors={donors} latestDonorName={donations[0]?.name ?? null} />
+          <DonationFeed donations={donations} />
         </div>
+      </main>
+
+      <section className="levels" aria-labelledby="levels-title">
+        <h2 id="levels-title">🦆 Niveles de pato</h2>
+        <p>Según el importe de mentira, tu pato sube de categoría:</p>
+        <ul className="levels-grid">
+          {[...DUCK_LEVELS].reverse().map((level) => (
+            <li key={level.variant} className="level-card">
+              <div className="level-icon">
+                <DuckIcon variant={level.variant} />
+              </div>
+              <strong>
+                {level.emoji} {level.name}
+              </strong>
+              <span>desde {formatEuros(level.min)}</span>
+              <small>{level.blurb}</small>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <footer className="footer">
+        <p>
+          Hecho con 🦆 por Adrián ·{' '}
+          <a href="https://github.com/atuch17/DuckForABuck" target="_blank" rel="noreferrer">
+            Código en GitHub
+          </a>{' '}
+          · Ningún pato de verdad ha sido lanzado a ninguna piscina.
+        </p>
+      </footer>
 
       <DonationModal
         isOpen={isModalOpen}
-        onClose={handleCloseModal}
+        onClose={() => setIsModalOpen(false)}
         onConfirm={handleConfirmDonation}
-        name={currentDonorName}
-        setName={setCurrentDonorName}
-        amount={donationAmount}
-        setAmount={setDonationAmount}
+        name={donorName}
+        setName={setDonorName}
+        amount={amount}
+        setAmount={setAmount}
       />
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
     </div>
   );
 };
