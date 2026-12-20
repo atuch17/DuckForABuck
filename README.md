@@ -57,3 +57,10 @@ SVG dibujados en código, cada variante con su color y accesorio.
 
 Hecho con 🦆 por [Adrián](https://github.com/atuch17). Ningún pato de verdad ha sido
 lanzado a ninguna piscina.
+
+## Novedades
+
+- 🌙 Modo noche del estanque (se recuerda tu elección; por defecto sigue tu sistema).
+- 🏅 Logros desbloqueables y confeti de patos al conseguir un hito.
+- 👆 Patos tocables: saludan con cuac y muestran quién los lanzó.
+- 🎲 Alias de pato aleatorio, atajo de teclado `D`, compartir por WhatsApp y botón fijo en móvil.

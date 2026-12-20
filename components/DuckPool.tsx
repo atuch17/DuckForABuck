@@ -7,6 +7,7 @@ interface DuckPoolProps {
   ducks: DuckData[];
   /** Pato recién añadido: muestra salpicadura y ondas extra */
   splashDuckId: number | null;
+  onDuckClick?: (duck: DuckData) => void;
 }
 
 const BUBBLES = [
@@ -20,7 +21,7 @@ const BUBBLES = [
 
 const DROPLETS = [-46, -28, -10, 10, 28, 46];
 
-export const DuckPool: React.FC<DuckPoolProps> = ({ ducks, splashDuckId }) => {
+export const DuckPool: React.FC<DuckPoolProps> = ({ ducks, splashDuckId, onDuckClick }) => {
   const splashDuck = ducks.find((duck) => duck.id === splashDuckId) ?? null;
 
   return (
@@ -83,6 +84,16 @@ export const DuckPool: React.FC<DuckPoolProps> = ({ ducks, splashDuckId }) => {
                 zIndex: Math.round(duck.y) + 2,
               }}
               title={`${duck.donorName} · ${level.name} · ${formatEuros(duck.amount)}`}
+              role="button"
+              tabIndex={0}
+              aria-label={`Pato de ${duck.donorName}, ${level.name}, ${formatEuros(duck.amount)} de mentira. Pulsa para saludarlo`}
+              onClick={() => onDuckClick?.(duck)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  onDuckClick?.(duck);
+                }
+              }}
             >
               <div
                 className="duck-inner"

@@ -7,7 +7,8 @@ import { DuckPool } from './components/DuckPool';
 import { Header } from './components/Header';
 import { Leaderboard } from './components/Leaderboard';
 import { MilestoneCard } from './components/MilestoneCard';
-import { DUCK_LEVELS, formatEuros, levelForAmount } from './levels';
+import { DUCK_LEVELS, MILESTONES, formatEuros, levelForAmount } from './levels';
+import { AchievementsCard } from './components/AchievementsCard';
 import type { Donation, DonorSummary, DuckData } from './types';
 
 const STORAGE_KEY = 'duckforabuck:v1';
@@ -17,6 +18,7 @@ interface StoredState {
   ducks: DuckData[];
   donations: Donation[];
   soundOn: boolean;
+  night: boolean;
   nextId: number;
 }
 
@@ -78,7 +80,7 @@ const seedState = (): StoredState => {
     });
   });
   donations.sort((a, b) => b.at - a.at);
-  return { ducks, donations, soundOn: true, nextId: examples.length + 1 };
+  return { ducks, donations, soundOn: true, night: window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false, nextId: examples.length + 1 };
 };
 
 const loadState = (): StoredState => {
@@ -91,6 +93,7 @@ const loadState = (): StoredState => {
       ducks: parsed.ducks,
       donations: parsed.donations,
       soundOn: parsed.soundOn !== false,
+      night: parsed.night === true,
       nextId: typeof parsed.nextId === 'number' ? parsed.nextId : parsed.ducks.length + 1,
     };
   } catch {
@@ -162,10 +165,11 @@ const App: React.FC = () => {
   const [amount, setAmount] = useState(5);
   const [splashDuckId, setSplashDuckId] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [confetti, setConfetti] = useState<number>(0);
   const toastTimer = useRef<number | null>(null);
   const launchTimer = useRef<number | null>(null);
 
-  const { ducks, donations, soundOn } = state;
+  const { ducks, donations, soundOn, night } = state;
   const total = useMemo(
     () => donations.reduce((sum, donation) => sum + donation.amount, 0),
     [donations],
@@ -205,6 +209,16 @@ const App: React.FC = () => {
     }
   }, [state]);
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (event.key.toLowerCase() === 'd' && !isModalOpen) setIsModalOpen(true);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isModalOpen]);
+
   useEffect(
     () => () => {
       if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -227,6 +241,8 @@ const App: React.FC = () => {
       setIsModalOpen(false);
       setIsLaunching(true);
 
+      const previousTotal = donations.reduce((sum, d) => sum + d.amount, 0);
+      const crossed = MILESTONES.find((m) => previousTotal < m.target && previousTotal + finalAmount >= m.target);
       launchTimer.current = window.setTimeout(() => {
         const at = Date.now();
         setState((previous) => {
@@ -253,14 +269,26 @@ const App: React.FC = () => {
         setIsLaunching(false);
         setDonorName('');
         setAmount(5);
-        showToast(
-          `${level.emoji} ¡${name} ha lanzado un ${level.name.toLowerCase()} de ${formatEuros(finalAmount)}!`,
-        );
+        if (crossed) {
+          setConfetti(Date.now());
+          window.setTimeout(() => setConfetti(0), 3200);
+          showToast(`${crossed.emoji} ¡HITO CONSEGUIDO: ${crossed.name}! ${name} lo ha desbloqueado con su ${level.name.toLowerCase()}.`);
+        } else {
+          showToast(
+            `${level.emoji} ¡${name} ha lanzado un ${level.name.toLowerCase()} de ${formatEuros(finalAmount)}!`,
+          );
+        }
         window.setTimeout(() => setSplashDuckId(null), 1800);
       }, 650);
     },
-    [donorName, showToast, soundOn],
+    [donations, donorName, showToast, soundOn],
   );
+
+  const handleDuckClick = useCallback((duck: DuckData) => {
+    if (soundOn) playSplashSound();
+    const level = levelForAmount(duck.amount);
+    showToast(`${level.emoji} ${duck.donorName} · ${level.name} · ${formatEuros(duck.amount)} de mentira. ¡Cuac!`);
+  }, [showToast, soundOn]);
 
   const handleShare = useCallback(async () => {
     const text = `🦆 Ya hay ${ducks.length} patos y ${formatEuros(total)} de mentira en la piscina de DuckForABuck. ¿Añades el tuyo?`;
@@ -287,18 +315,19 @@ const App: React.FC = () => {
       '¿Reiniciar la demo? Se vaciará tu piscina y volverán los patos de ejemplo.',
     );
     if (!confirmed) return;
-    setState((previous) => ({ ...seedState(), soundOn: previous.soundOn }));
+    setState((previous) => ({ ...seedState(), soundOn: previous.soundOn, night: previous.night }));
     setSplashDuckId(null);
     showToast('🧹 Piscina reiniciada. Patos de ejemplo de vuelta al agua.');
   }, [showToast]);
 
   return (
-    <div className="page">
+    <div className={`page${night ? ' page--night' : ''}`}>
       <Header totalAmountRaised={total} duckCount={ducks.length} donorCount={donors.length} />
 
       <main className="layout">
         <section className="pool-column" aria-label="Piscina de patos">
-          <DuckPool ducks={ducks} splashDuckId={splashDuckId} />
+          <DuckPool ducks={ducks} splashDuckId={splashDuckId} onDuckClick={handleDuckClick} />
+          <p className="pool-hint">👆 Toca un pato para saludarlo</p>
           <DonationButton onClick={() => setIsModalOpen(true)} isLoading={isLaunching} />
           <div className="toolbar">
             <button type="button" className="button button--soft" onClick={handleShare}>
@@ -314,6 +343,22 @@ const App: React.FC = () => {
             >
               {soundOn ? '🔊 Sonido sí' : '🔇 Sonido no'}
             </button>
+            <button
+              type="button"
+              className="button button--soft"
+              onClick={() => setState((previous) => ({ ...previous, night: !previous.night }))}
+              aria-pressed={night}
+            >
+              {night ? '☀️ Modo día' : '🌙 Modo noche'}
+            </button>
+            <a
+              className="button button--soft button--link"
+              href={`https://wa.me/?text=${encodeURIComponent(`🦆 Ya hay ${ducks.length} patos en DuckForABuck. Añade el tuyo (es demo, sin pagos reales): ${SHARE_URL}`)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              💬 WhatsApp
+            </a>
             <button type="button" className="button button--soft" onClick={handleReset}>
               🔄 Reiniciar demo
             </button>
@@ -326,6 +371,7 @@ const App: React.FC = () => {
 
         <div className="side-column">
           <MilestoneCard total={total} />
+          <AchievementsCard ducks={ducks} donations={donations} donorCount={donors.length} total={total} />
           <Leaderboard donors={donors} latestDonorName={donations[0]?.name ?? null} />
           <DonationFeed donations={donations} />
         </div>
@@ -333,10 +379,11 @@ const App: React.FC = () => {
 
       <section className="levels" aria-labelledby="levels-title">
         <h2 id="levels-title">🦆 Niveles de pato</h2>
-        <p>Según el importe de mentira, tu pato sube de categoría:</p>
+        <p>Según el importe de mentira, tu pato sube de categoría. Consejo de socorrista: pulsa la tecla <kbd>D</kbd> para lanzar uno sin tocar el ratón.</p>
         <ul className="levels-grid">
           {[...DUCK_LEVELS].reverse().map((level) => (
-            <li key={level.variant} className="level-card">
+            <li key={level.variant} className={`level-card${donations.some((d) => d.variant === level.variant) ? ' level-card--unlocked' : ''}`}>
+              {donations.some((d) => d.variant === level.variant) && <span className="level-unlocked">✅ En tu piscina</span>}
               <div className="level-icon">
                 <DuckIcon variant={level.variant} />
               </div>
@@ -369,6 +416,18 @@ const App: React.FC = () => {
         amount={amount}
         setAmount={setAmount}
       />
+
+      {confetti > 0 && (
+        <div className="confetti" aria-hidden="true" key={confetti}>
+          {['🦆','✨','🎉','💦','🦆','⭐','🎊','🦢','💛','🦆','✨','🎉'].map((emoji, i) => (
+            <span key={i} style={{ left: `${4 + i * 8}%`, animationDelay: `${(i % 5) * 0.16}s` }}>{emoji}</span>
+          ))}
+        </div>
+      )}
+
+      <button type="button" className="sticky-cta" onClick={() => setIsModalOpen(true)}>
+        🦆 Añadir mi pato
+      </button>
 
       {toast && (
         <div className="toast" role="status" aria-live="polite">

@@ -14,6 +14,7 @@ interface DonationModalProps {
 
 const PRESETS = [1, 3, 5, 10, 20, 50, 100];
 const MAX_AMOUNT = 500;
+const ALIASES = ['Capitán Cuac','La vecina del 3º','Pato Mareado','Sir Chapuzón','La Reina del Estanque','Pato Ninja','El primo de Cuenca','Doña Plumas','Pato Turbo','El Socorrista','Pato Misterioso','La Leyenda de la Piscina'];
 
 export const DonationModal: React.FC<DonationModalProps> = ({
   isOpen,
@@ -99,6 +100,13 @@ export const DonationModal: React.FC<DonationModalProps> = ({
               maxLength={30}
               autoFocus
             />
+            <button
+              type="button"
+              className="alias-dice"
+              onClick={() => setName(ALIASES[Math.floor(Math.random() * ALIASES.length)])}
+            >
+              🎲 Dame un alias de pato
+            </button>
           </label>
 
           <fieldset className="field preset-field">
